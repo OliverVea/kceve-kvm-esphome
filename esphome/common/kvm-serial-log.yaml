@@ -1,0 +1,165 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 kceve-kvm-esphome contributors
+# Serial debug log of a KCEVE switch's controller, streamed to clients line by line.
+# Written for the HDMI KVM (the USB switch's serial log is untested). A device with no TX wired stays silent:
+# the RX pin has the ESP32's pull-up, so an unconnected pin idles high and nothing is received.
+#
+# Wiring: the switch's serial header TX (115200 8N1, 3.3 V) -> XIAO D8 (GPIO8). Its RX stays unconnected
+# and ground is shared already (JP1 GND on the HDMI KVM). Override serial_log_rx_pin for another pin.
+# D8 is an ESP32-C3 strapping pin, and it is safe here (ESP32-C3 datasheet, strapping pins / boot modes):
+#   - SPI boot accepts any GPIO8 level as long as GPIO9 is 1, and the XIAO's R6 holds GPIO9 high;
+#   - with the eFuses unburnt, ROM printing ignores GPIO8;
+#   - GPIO8 is an input at reset, so nothing fights the switch's TX.
+# The XIAO never drives the line: this UART has no tx_pin. Unused on purpose: D0 (GPIO2), D6 (GPIO21, the ROM's
+# UART0 TX), D9 (GPIO9).
+#
+# Reading: a 10 ms interval drains the UART driver's 4 KB buffer (about 350 ms of a non-stop 115200 stream, so a
+# long main-loop stall loses nothing) and cuts lines:
+#   - at every LF (CR and NUL bytes are dropped; NULs come from a line held low, e.g. the switch off);
+#   - at 200 bytes, so a stream with no LF still comes through;
+#   - an unterminated tail only after 1 s with nothing received AND nothing waiting in the buffer. The KVM pauses
+#     mid-line (e.g. after the 16th byte of "Port4:Set TMDS to 0..."), and a short timeout split such lines.
+# Each line becomes a chunk:
+#     [<device> <boot>.<seq>] <text>             e.g.  [kceve-kvm 3fa2.17] Routing Change Port2=>TxA
+#   <device>  the node name (ESPHome `name`)
+#   <boot>    4 hex digits, random per boot: a new value means the XIAO restarted
+#   <seq>     1, 2, 3 ... per boot: a jump means chunks were missed (a client reconnect, or the queue below)
+#   <text>    the switch's own text: printable ASCII, other bytes as \xNN
+# The chunk goes to the text sensor "KVM log" (web event stream, native API, Home Assistant history), for machines.
+# Publishing is paced, one chunk per 150 ms from a queue (max 100), because the API and the web event stream send
+# only an entity's latest state per batch; a burst would otherwise lose all but its last line.
+# For people, the same text is logged with tag kvm_serial, without the [device seq] prefix. A "Routing Change PortN"
+# line gets the input number appended, "(input M)" with M = serial_log_ports - N (the HDMI KVM numbers its ports in
+# reverse; set serial_log_ports to 0 to turn this off). Hex dumps (the KVM's EDID tables, 4 or more "0x" in a line)
+# are logged at debug level, so a logger level of info for kvm_serial hides them.
+# The last 50 chunks stay in RAM. "Replay KVM log" queues them again in order with their original numbers,
+# marked "replay":                            [kceve-kvm 3fa2.17 replay] Routing Change Port2=>TxA
+substitutions:
+  serial_log_rx_pin: GPIO8
+  serial_log_ports: "4"
+
+globals:
+  - id: kvm_log_boot
+    type: uint16_t
+    initial_value: '(uint16_t) (random_uint32() & 0xFFFF)'
+  - id: kvm_log_seq
+    type: uint32_t
+    initial_value: '0'
+  - id: kvm_log_ring                # the last 50 chunks, oldest first
+    type: std::vector<std::string>
+  - id: kvm_log_queue               # chunks waiting to be published
+    type: std::vector<std::string>
+  - id: kvm_log_dropped
+    type: uint32_t
+    initial_value: '0'
+  - id: kvm_log_line                # the line being received
+    type: std::string
+  - id: kvm_log_last_rx             # millis() of the last byte read
+    type: uint32_t
+    initial_value: '0'
+
+uart:
+  - id: kvm_tx_uart
+    rx_pin:
+      number: ${serial_log_rx_pin}
+      ignore_strapping_warning: true
+      mode:
+        input: true
+        pullup: true
+    baud_rate: 115200
+    rx_buffer_size: 4096
+
+interval:
+  - interval: 10ms
+    then:
+      - lambda: |-
+          // One finished line: queue the chunk for the text sensor and the ring, log the text for people.
+          auto emit = [](std::string text) {
+            while (!text.empty() && text.back() == ' ') text.pop_back();
+            if (text.empty()) return;
+            char hdr[64];
+            snprintf(hdr, sizeof hdr, "[%s %04x.%u] ", App.get_name().c_str(), (unsigned) id(kvm_log_boot),
+                     (unsigned) ++id(kvm_log_seq));
+            std::string chunk = std::string(hdr) + text;
+            auto &ring = id(kvm_log_ring);
+            ring.push_back(chunk);
+            if (ring.size() > 50) ring.erase(ring.begin());
+            auto &q = id(kvm_log_queue);
+            if (q.size() >= 100) { q.erase(q.begin()); id(kvm_log_dropped)++; }
+            q.push_back(chunk);
+
+            const int ports = ${serial_log_ports};
+            std::string human = text;
+            const char *rc = "Routing Change Port";
+            size_t p = text.find(rc);
+            if (ports > 0 && p != std::string::npos && p + 19 < text.size()) {
+              const int port = text[p + 19] - '0';
+              if (port >= 0 && port < ports) human += " (input " + std::to_string(ports - port) + ")";
+            }
+            int hex = 0;
+            for (size_t i = text.find("0x"); i != std::string::npos; i = text.find("0x", i + 2)) hex++;
+            if (hex >= 4) ESP_LOGD("kvm_serial", "%s", human.c_str());
+            else ESP_LOGI("kvm_serial", "%s", human.c_str());
+          };
+
+          auto &line = id(kvm_log_line);
+          uint8_t buf[128];
+          size_t budget = 1024;     // bytes per run (the stream brings about 12 per ms); the rest waits for the next run
+          while (budget > 0) {
+            int avail = id(kvm_tx_uart).available();
+            if (avail <= 0) break;
+            size_t n = (size_t) avail;
+            if (n > sizeof buf) n = sizeof buf;
+            if (n > budget) n = budget;
+            if (!id(kvm_tx_uart).read_array(buf, n)) break;
+            budget -= n;
+            id(kvm_log_last_rx) = millis();
+            for (size_t i = 0; i < n; i++) {
+              const uint8_t b = buf[i];
+              if (b == '\n') { emit(line); line.clear(); continue; }
+              if (b == '\r' || b == 0) continue;
+              if (b >= 0x20 && b < 0x7f) {
+                line += (char) b;
+              } else {
+                char e[5];
+                snprintf(e, sizeof e, "\\x%02X", b);
+                line += e;
+              }
+              if (line.size() >= 200) { emit(line); line.clear(); }
+            }
+          }
+          if (!line.empty() && id(kvm_tx_uart).available() <= 0 && millis() - id(kvm_log_last_rx) >= 1000) {
+            emit(line);
+            line.clear();
+          }
+  - interval: 150ms
+    then:
+      - lambda: |-
+          auto &q = id(kvm_log_queue);
+          if (q.empty()) return;
+          id(kvm_log).publish_state(q.front());
+          q.erase(q.begin());
+
+text_sensor:
+  - platform: template
+    id: kvm_log
+    name: "KVM log"
+    icon: mdi:text-long
+    update_interval: never
+
+button:
+  - platform: template
+    name: "Replay KVM log"
+    icon: mdi:replay
+    entity_category: diagnostic
+    on_press:
+      - lambda: |-
+          auto &q = id(kvm_log_queue);
+          for (const auto &c : id(kvm_log_ring)) {
+            auto p = c.find("] ");
+            std::string r = p == std::string::npos ? c : c.substr(0, p) + " replay" + c.substr(p);
+            if (q.size() >= 100) { q.erase(q.begin()); id(kvm_log_dropped)++; }
+            q.push_back(r);
+          }
+          ESP_LOGI("kvm_serial", "Replaying the last %u KVM lines to the KVM log sensor (%u dropped from the queue since boot)",
+                   (unsigned) id(kvm_log_ring).size(), (unsigned) id(kvm_log_dropped));

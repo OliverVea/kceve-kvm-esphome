@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 kceve-kvm-esphome contributors
+# KCEVE HDMI 2.1 KVM (KC-KVM842) with a Seeed XIAO ESP32C3 inside, running ESPHome.
+# Example device file: copy it, change `name` / `friendly_name`, and keep the three packages.
+#
+# Switching: the four front-panel input buttons' signal legs (3.3 V idle, direct wire, no resistor) -> D1-D4
+#            (common/kc-shm-switch.yaml). D1 = button 1 ... D4 = button 4 on the unit this was tested on.
+#            Check yours: press "Input N" on the web page and watch "Active input". If your legs are wired in
+#            another order, remap here instead of touching the shared package, e.g. to swap 1 and 2:
+#              output:
+#                - id: !extend k1_line
+#                  pin: { number: GPIO4 }
+#                - id: !extend k2_line
+#                  pin: { number: GPIO3 }
+# State:     bottom (USB) board header JP1: GPIO1 -> D5, GPIO2 -> D10, SW -> D7, GND -> GND
+#            (common/kvm-jp1-state.yaml). "Active input" is the KVM's input read from JP1 (or starting / off).
+# Serial:    top board serial header TX -> D8 (GPIO8), receive only; RX unconnected (common/kvm-serial-log.yaml,
+#            which explains why the strapping pin D8 is safe).
+# Power:     the KVM's 5 V from JP1 VBUS (never measured; see the README) -> XIAO 5V. The XIAO's USB-C must never
+#            be plugged in while that wire is on (its 5V pin is USB VBUS, no diode): flash over USB once before
+#            wiring, then update over the air (OTA) only.
+
+substitutions:
+  name: kceve-kvm
+  friendly_name: KCEVE KVM
+
+packages:
+  switch: !include common/kc-shm-switch.yaml
+  state: !include common/kvm-jp1-state.yaml
+  serial: !include common/kvm-serial-log.yaml
+
+# Without Home Assistant (or another API client) the API would reboot the board after 15 min; this stops that.
+api:
+  reboot_timeout: 0s
+
+# The log on the web page, one readable line per event. Hidden by default, shown again by the "Debug log" switch:
+#   component      "<x> took a long time for an operation" warnings
+#   script         "Script 'jp1_update' restarting" lines
+#   preferences    flash write lines
+#   binary_sensor, text_sensor, select, sensor, switch: the per-entity state lines (the entity values on the page
+#                  and the kvm one-liners carry the same information)
+#   kvm_serial     at info: the KVM's EDID hex dumps (debug) are hidden, its other lines stay
+# No serial log (baud_rate 0): the USB-C stays unplugged now, and writing to an absent USB host only costs time.
+logger:
+  baud_rate: 0
+  logs:
+    component: ERROR
+    script: INFO
+    preferences: INFO
+    binary_sensor: INFO
+    text_sensor: INFO
+    select: INFO
+    sensor: INFO
+    switch: INFO
+    kvm_serial: INFO
+
+switch:
+  - platform: template
+    name: "Debug log"
+    icon: mdi:bug-outline
+    entity_category: config
+    optimistic: true
+    restore_mode: ALWAYS_OFF
+    turn_on_action:
+      - lambda: |-
+          for (const char *tag : {"component", "script", "preferences", "binary_sensor", "text_sensor", "select",
+                                  "sensor", "switch", "kvm_serial"})
+            logger::global_logger->set_log_level(tag, ESPHOME_LOG_LEVEL_DEBUG);
+          ESP_LOGI("kvm", "Debug log on");
+    turn_off_action:
+      - lambda: |-
+          logger::global_logger->set_log_level("component", ESPHOME_LOG_LEVEL_ERROR);
+          for (const char *tag : {"script", "preferences", "binary_sensor", "text_sensor", "select", "sensor", "switch",
+                                  "kvm_serial"})
+            logger::global_logger->set_log_level(tag, ESPHOME_LOG_LEVEL_INFO);
+
+# Why the XIAO last started (power-on, software restart, brownout, watchdog ...), for the soak tests on KVM power.
+debug:
+  update_interval: 60s
+
+text_sensor:
+  - platform: debug
+    reset_reason:
+      name: "Reset reason"

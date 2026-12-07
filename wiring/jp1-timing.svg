@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 420" width="1000" height="420" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="14">
+  <title>JP1 timing: GPIO1, GPIO2 and SW at power-on, during a switch, and at power-off</title>
+  <style>
+    .t { fill: #1d1d1f; }
+    .m { fill: #5f5f66; font-size: 12px; }
+    .h { font-weight: 700; font-size: 15px; fill: #1d1d1f; }
+    .sig { fill: none; stroke-width: 3; stroke-linejoin: round; }
+    .grid { stroke: #d9d9de; stroke-width: 1; stroke-dasharray: 4 4; }
+    .band { fill: #f4f6fb; }
+    .shown { font-weight: 700; font-size: 13px; }
+  </style>
+  <rect width="1000" height="420" fill="#ffffff"/>
+  <text class="h" x="500" y="30" text-anchor="middle">JP1 lines over time (not to scale; all levels 0 / 3.3 V push-pull from the KVM)</text>
+
+  <!-- phase separators -->
+  <g class="grid">
+    <line x1="200" y1="50" x2="200" y2="330"/><line x1="330" y1="50" x2="330" y2="330"/>
+    <line x1="440" y1="50" x2="440" y2="330"/><line x1="600" y1="50" x2="600" y2="330"/>
+    <line x1="710" y1="50" x2="710" y2="330"/><line x1="860" y1="50" x2="860" y2="330"/>
+  </g>
+  <g class="m" text-anchor="middle">
+    <text x="150" y="64">KVM off</text><text x="265" y="64">power-on</text><text x="385" y="64">strobe</text>
+    <text x="520" y="64">on, input 4</text><text x="655" y="64">switch to 2</text><text x="785" y="64">on, input 2</text>
+    <text x="925" y="64">KVM off</text>
+  </g>
+
+  <!-- SW: low, high at power-on, low ~1 s, high, low 1 s, high, low (off) -->
+  <rect class="band" x="100" y="80" width="890" height="56"/>
+  <text class="t" x="20" y="114" font-weight="700">SW</text>
+  <polyline class="sig" stroke="#e07b00" points="100,126 200,126 200,90 330,90 330,126 440,126 440,90 600,90 600,126 710,126 710,90 860,90 860,126 990,126"/>
+  <text class="m" x="385" y="120" text-anchor="middle">≈1.0 s</text>
+  <text class="m" x="655" y="120" text-anchor="middle">1.0 s</text>
+  <text class="m" x="925" y="120" text-anchor="middle">&gt; 2.5 s = off</text>
+
+  <!-- GPIO1: high bit. 0 until strobe, 1 for input 4, 0 for input 2, 0 off -->
+  <rect class="band" x="100" y="150" width="890" height="56"/>
+  <text class="t" x="20" y="184" font-weight="700">GPIO1</text>
+  <polyline class="sig" stroke="#2563eb" points="100,196 330,196 330,160 600,160 600,196 990,196"/>
+
+  <!-- GPIO2: low bit. 0 until strobe, 1 for input 4, 1 for input 2, 0 off -->
+  <rect class="band" x="100" y="220" width="890" height="56"/>
+  <text class="t" x="20" y="254" font-weight="700">GPIO2</text>
+  <polyline class="sig" stroke="#9333ea" points="100,266 330,266 330,230 860,230 860,266 990,266"/>
+
+  <!-- What the firmware shows -->
+  <text class="t" x="20" y="306" font-weight="700">Shown</text>
+  <g class="shown" text-anchor="middle">
+    <text x="150" y="306" fill="#6b6b72">off</text>
+    <text x="265" y="306" fill="#6b6b72">starting</text>
+    <text x="385" y="306" fill="#6b6b72">starting</text>
+    <text x="520" y="306" fill="#1a7f37">4</text>
+    <text x="655" y="306" fill="#1a7f37">4</text>
+    <text x="785" y="306" fill="#1a7f37">2</text>
+    <text x="925" y="306" fill="#6b6b72">off</text>
+  </g>
+
+  <g class="m">
+    <text x="20" y="356">input = 2 × GPIO1 + GPIO2 + 1   (00 → 1, 01 → 2, 10 → 3, 11 → 4). The bits change in the same 100 ms sample as SW's falling edge.</text>
+    <text x="20" y="376">At power-on SW rises with the bits at 00, then strobes to the real input: trust the bits only after a full strobe, or after 3 s of SW high.</text>
+    <text x="20" y="396">The firmware reads the input only while SW is high and all three lines have been stable for 100 ms, so a switch shows when its strobe ends.</text>
+  </g>
+</svg>

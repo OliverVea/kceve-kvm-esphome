@@ -1,0 +1,230 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 kceve-kvm-esphome contributors
+# Real input state for a KCEVE HDMI KVM, read from its USB board's 5-pin header JP1
+# (silk GPIO1 / GPIO2 / SW / GND / VBUS). Use together with common/kc-shm-switch.yaml:
+# this package replaces that package's optimistic "last press" state with the KVM's own.
+#
+# Measured 2026-12-08 (README, "JP1: the input state"):
+#   GPIO1/GPIO2 = (input - 1) in binary, GPIO1 the high bit: 1 = 00, 2 = 01, 3 = 10, 4 = 11.
+#   SW strobes low for 1.0 s on every input change (front panel, remote or us). KVM off: all three read low.
+#   At the KVM's power-on SW goes high with the bits at 00 first, then strobes to the real input.
+#   All three are 3.3 V push-pull KVM outputs. Here they are inputs only: no pull-ups, never driven.
+# Wiring: GPIO1 -> D5/GPIO7, GPIO2 -> D10/GPIO10, SW -> D7/GPIO20, GND -> GND.
+#
+# "Active input" is the state, and it comes only from JP1:
+#   starting   after the XIAO boots or the KVM comes on, until JP1 can be trusted: a strobe has completed
+#              (SW low for under 2.5 s, then high), or SW has been high with no edge for 3 s;
+#   1 .. 4     the KVM's input, read when SW is high and all three lines have been stable for 100 ms
+#              (so a switch shows once its 1 s strobe ends, and bits falling at power-off are never shown);
+#   off        SW low for 2.5 s or more.
+# Nothing is restored from flash: kc-shm-switch's last_input is made non-restoring below, so a reboot can't
+# show a stale input. The "Input" dropdown is hidden (internal): the web page's select widget sets the
+# options' `selected` attribute, which browsers ignore on an option the user has picked before, so after
+# any use of the dropdown it can show a wrong input until the page is reloaded (reproduced 2026-12-08).
+# The Input 1-4 buttons are the controls.
+#
+# Log lines (tag kvm), one per event:
+#   KVM starting / KVM on, input 4 / KVM off
+#   Pressing button 3 (web page/API)
+#   Input 2 -> 3 (web page/API)            a press of ours for that input in the last 5 s
+#   Input 2 -> 3 (front panel or remote)   anything else
+#
+# Presses: the shared package holds a line low for 150 ms with a scheduler timeout, which a long main-loop
+# stall (the web server has taken 300 ms) could stretch. Here the line is released inside the press itself,
+# after a blocking 150 ms, so a press is never longer.
+
+globals:
+  - id: !extend last_input
+    restore_value: false
+  - id: jp1_shown                 # what Active input shows: 0 starting, -1 off, 1..4 the input
+    type: int
+    initial_value: '0'
+  - id: jp1_prev_sw               # last SW seen by jp1_update: -1 none yet, 0 high, 1 low
+    type: int
+    initial_value: '-1'
+  - id: jp1_prev_bits
+    type: int
+    initial_value: '0'
+  - id: jp1_edge_ms               # last time any JP1 line changed
+    type: uint32_t
+    initial_value: '0'
+  - id: jp1_fall_ms               # when SW last fell, if we saw it fall
+    type: uint32_t
+    initial_value: '0'
+  - id: jp1_fall_seen
+    type: bool
+    initial_value: 'false'
+  - id: jp1_high_since            # when SW last rose (or was first seen high)
+    type: uint32_t
+    initial_value: '0'
+  - id: jp1_strobe_done           # a full strobe (fall, then rise within 2.5 s) since starting
+    type: bool
+    initial_value: 'false'
+  - id: jp1_press_input           # our last press: which input, and when
+    type: int
+    initial_value: '0'
+  - id: jp1_press_ms
+    type: uint32_t
+    initial_value: '0'
+
+esphome:
+  on_boot:
+    priority: -100
+    then:
+      - lambda: 'id(kvm_active).publish_state("starting");'
+      - script.execute: jp1_update
+
+binary_sensor:
+  - platform: gpio
+    id: jp1_gpio1
+    name: "JP1 GPIO1"
+    entity_category: diagnostic
+    pin: { number: GPIO7, mode: { input: true } }
+    on_state: { then: [ script.execute: jp1_update ] }
+  - platform: gpio
+    id: jp1_gpio2
+    name: "JP1 GPIO2"
+    entity_category: diagnostic
+    pin: { number: GPIO10, mode: { input: true } }
+    on_state: { then: [ script.execute: jp1_update ] }
+  - platform: gpio
+    id: jp1_switching
+    name: "Switching"
+    pin: { number: GPIO20, mode: { input: true }, inverted: true }   # SW strobes low
+    on_state: { then: [ script.execute: jp1_update ] }
+  - platform: template
+    id: kvm_off
+    name: "KVM off"
+    entity_category: diagnostic
+    lambda: 'return id(jp1_switching).state;'
+    filters: [ delayed_on: 2500ms ]
+    on_state: { then: [ script.execute: jp1_update ] }
+
+text_sensor:
+  - platform: template
+    id: kvm_active
+    name: "Active input"
+    icon: mdi:video-input-hdmi
+    update_interval: never
+  - platform: template
+    id: jp1_raw
+    name: "JP1 raw"
+    entity_category: diagnostic
+    update_interval: never
+
+# Timed steps (the 100 ms settle, the 3 s start-up wait) need a later look; edges call jp1_update themselves.
+interval:
+  - interval: 250ms
+    then:
+      - lambda: |-
+          if (id(jp1_shown) <= 0 || millis() - id(jp1_edge_ms) < 600) id(jp1_update).execute();
+
+script:
+  - id: jp1_update
+    mode: restart
+    then:
+      - delay: 30ms         # let the lines settle; GPIO1 and GPIO2 change together, but not to the microsecond
+      - lambda: |-
+          const uint32_t now = millis();
+          const bool g1 = id(jp1_gpio1).state, g2 = id(jp1_gpio2).state, low = id(jp1_switching).state;
+          const int bits = (g1 ? 2 : 0) + (g2 ? 1 : 0) + 1;
+
+          // Edges, as seen here.
+          if (id(jp1_prev_sw) < 0) {
+            id(jp1_prev_sw) = low;
+            id(jp1_prev_bits) = bits;
+            id(jp1_edge_ms) = now;
+            id(jp1_high_since) = now;
+          }
+          const bool was_low = id(jp1_prev_sw) == 1;
+          if (low != was_low || bits != id(jp1_prev_bits)) id(jp1_edge_ms) = now;
+          if (low && !was_low) {
+            id(jp1_fall_ms) = now;
+            id(jp1_fall_seen) = true;
+          }
+          if (!low && was_low) {
+            if (id(jp1_fall_seen) && now - id(jp1_fall_ms) < 2500) id(jp1_strobe_done) = true;
+            id(jp1_fall_seen) = false;
+            id(jp1_high_since) = now;
+          }
+          id(jp1_prev_sw) = low ? 1 : 0;
+          id(jp1_prev_bits) = bits;
+
+          char raw[48];
+          snprintf(raw, sizeof raw, "GPIO1=%d GPIO2=%d SW=%d -> %d", g1, g2, !low, bits);
+          if (id(jp1_raw).state != raw) id(jp1_raw).publish_state(raw);
+
+          int &shown = id(jp1_shown);
+          auto show = [&](int v) {
+            shown = v;
+            if (v > 0) {
+              id(kvm_active).publish_state(std::to_string(v));
+              id(last_input) = v;
+              id(kvm_input).publish_state(std::to_string(v));
+            } else {
+              id(kvm_active).publish_state(v == 0 ? "starting" : "off");
+            }
+          };
+
+          if (id(kvm_off).state) {
+            if (shown != -1) {
+              ESP_LOGI("kvm", "KVM off");
+              show(-1);
+            }
+            id(jp1_strobe_done) = false;
+            return;
+          }
+          if (low) return;                      // a switch or a power-up in progress: keep what is shown
+          if (now - id(jp1_edge_ms) < 100) return;   // not settled yet; the interval comes back
+
+          if (shown <= 0) {
+            if (!id(jp1_strobe_done) && now - id(jp1_high_since) < 3000) {
+              if (shown != 0) {
+                ESP_LOGI("kvm", "KVM starting");
+                show(0);
+              }
+              return;
+            }
+            ESP_LOGI("kvm", "KVM on, input %d", bits);
+            show(bits);
+            return;
+          }
+          if (bits != shown) {
+            const bool ours = id(jp1_press_input) == bits && now - id(jp1_press_ms) < 5000;
+            ESP_LOGI("kvm", "Input %d -> %d (%s)", shown, bits, ours ? "web page/API" : "front panel or remote");
+            show(bits);
+          }
+
+  - id: kvm_press
+    mode: queued
+    parameters:
+      n: int
+    then:
+      - lambda: |-
+          ESP_LOGI("kvm", "Pressing button %d (web page/API)", n);
+          id(jp1_press_input) = n;
+          id(jp1_press_ms) = millis();
+          delay(150);                           // the shared package pulled the line low just before this
+          switch (n) {
+            case 1: id(k1_line).turn_off(); break;
+            case 2: id(k2_line).turn_off(); break;
+            case 3: id(k3_line).turn_off(); break;
+            case 4: id(k4_line).turn_off(); break;
+          }
+
+# Replaces the shared on_press lambda (which claimed the pressed input as the state; same key, so it is
+# replaced, not added to): log, then release at 150 ms.
+button:
+  - id: !extend press_1
+    on_press: { lambda: 'id(kvm_press).execute(1);' }
+  - id: !extend press_2
+    on_press: { lambda: 'id(kvm_press).execute(2);' }
+  - id: !extend press_3
+    on_press: { lambda: 'id(kvm_press).execute(3);' }
+  - id: !extend press_4
+    on_press: { lambda: 'id(kvm_press).execute(4);' }
+
+# The dropdown is not shown (see the header); it stays as the shared package's internal state.
+select:
+  - id: !extend kvm_input
+    internal: true

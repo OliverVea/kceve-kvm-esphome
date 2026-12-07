@@ -1,0 +1,143 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 kceve-kvm-esphome contributors
+# Shared config for a KCEVE switch driven through four button lines: the front-panel input buttons'
+# signal legs, or the K1-K4 lines of the KC-SHM wired-remote port.
+# Hardware: Seeed XIAO ESP32C3. Lines: ground->GND, line 1->D1/GPIO3, 2->D2/GPIO4, 3->D3/GPIO5, 4->D4/GPIO6.
+# A press pulls a line to ground for 150 ms in open-drain mode; the pin is never driven high.
+#
+# Per-device files set: name, friendly_name, and optionally mac_suffix: "true"
+# (fleet style: name becomes <name>-<last 3 MAC bytes>).
+#
+# Web UI   http://<name>.local/            SSE  GET /events
+# REST     POST /button/Input%202/press    (POST needs a Content-Length, e.g. curl -d '')
+#          GET  /select/Input
+
+substitutions:
+  mac_suffix: "false"
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  name_add_mac_suffix: ${mac_suffix}
+  on_boot:
+    priority: -100
+    then:
+      - lambda: |-
+          if (id(last_input) >= 1 && id(last_input) <= 4)
+            id(kvm_input).publish_state(std::to_string(id(last_input)));
+
+globals:
+  - id: last_input        # last input this board selected; survives reboots and OTA
+    type: int
+    restore_value: true
+    initial_value: '0'
+
+esp32:
+  board: seeed_xiao_esp32c3
+  variant: esp32c3
+  framework:
+    type: esp-idf
+
+network:
+  enable_ipv6: true       # SLAAC from the router; MAC-derived interface ID
+
+logger:
+
+api:
+  encryption:
+    key: !secret api_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+# Boot into a minimal OTA-only mode after repeated boot failures, so a bad
+# update can still be replaced over Wi-Fi once the board is inside a switch.
+safe_mode:
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "${name} fallback"
+    password: !secret ap_password
+
+captive_portal:
+
+web_server:
+  port: 80
+  version: 3
+  local: true
+
+output:
+  - { platform: gpio, id: k1_line, inverted: true, pin: { number: GPIO3, mode: { output: true, open_drain: true } } }
+  - { platform: gpio, id: k2_line, inverted: true, pin: { number: GPIO4, mode: { output: true, open_drain: true } } }
+  - { platform: gpio, id: k3_line, inverted: true, pin: { number: GPIO5, mode: { output: true, open_drain: true } } }
+  - { platform: gpio, id: k4_line, inverted: true, pin: { number: GPIO6, mode: { output: true, open_drain: true } } }
+
+button:
+  - platform: output
+    id: press_1
+    name: "Input 1"
+    output: k1_line
+    duration: 150ms
+    on_press: { lambda: 'id(last_input) = 1; id(kvm_input).publish_state("1");' }
+  - platform: output
+    id: press_2
+    name: "Input 2"
+    output: k2_line
+    duration: 150ms
+    on_press: { lambda: 'id(last_input) = 2; id(kvm_input).publish_state("2");' }
+  - platform: output
+    id: press_3
+    name: "Input 3"
+    output: k3_line
+    duration: 150ms
+    on_press: { lambda: 'id(last_input) = 3; id(kvm_input).publish_state("3");' }
+  - platform: output
+    id: press_4
+    name: "Input 4"
+    output: k4_line
+    duration: 150ms
+    on_press: { lambda: 'id(last_input) = 4; id(kvm_input).publish_state("4");' }
+  - platform: restart
+    name: "Restart"
+
+# The input this board last selected. It cannot see front-panel presses (yet).
+select:
+  - platform: template
+    id: kvm_input
+    name: "Input"
+    options: ["1", "2", "3", "4"]
+    optimistic: false
+    set_action:
+      - lambda: |-
+          if (x == "1") id(press_1).press();
+          else if (x == "2") id(press_2).press();
+          else if (x == "3") id(press_3).press();
+          else if (x == "4") id(press_4).press();
+
+sensor:
+  - platform: wifi_signal
+    name: "WiFi signal"
+    update_interval: 60s
+  - platform: internal_temperature
+    name: "Chip temperature"
+    update_interval: 60s
+  - platform: uptime
+    name: "Uptime"
+    update_interval: 60s
+
+text_sensor:
+  - platform: wifi_info
+    ip_address:
+      name: "IP address"
+      address_0: { name: "Address 0" }
+      address_1: { name: "Address 1" }
+      address_2: { name: "Address 2" }
+  - platform: wifi_info
+    mac_address:
+      name: "MAC address"
+  - platform: version
+    name: "ESPHome version"
+    hide_timestamp: true

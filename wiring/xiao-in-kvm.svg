@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1140 740" width="1140" height="740" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="14">
+  <title>XIAO ESP32C3 wired inside a KCEVE KC-KVM842 HDMI KVM</title>
+  <style>
+    .t { fill: #1d1d1f; }
+    .m { fill: #5f5f66; font-size: 12px; }
+    .h { font-weight: 700; font-size: 15px; fill: #1d1d1f; }
+    .blk { fill: #eef2fb; stroke: #4a6fb5; stroke-width: 1.4; }
+    .xiao { fill: #f3f3f3; stroke: #333; stroke-width: 1.6; }
+    .pin { fill: #d4a72c; stroke: #7a5d06; stroke-width: 1.5; }
+    .nc { fill: #fff; stroke: #c0392b; stroke-width: 2.4; }
+    .w { fill: none; stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; }
+    .lbl { font-weight: 700; font-size: 13px; paint-order: stroke; stroke: #fff; stroke-width: 5px; }
+  </style>
+  <rect width="1140" height="740" fill="#ffffff"/>
+
+  <text class="h" x="570" y="34" text-anchor="middle">XIAO ESP32C3 inside a KCEVE KC-KVM842: wiring of the working proof of concept</text>
+  <text class="m" x="570" y="54" text-anchor="middle">Direct wires, no resistors. Every signal is 3.3 V. Wire with the KVM's 12 V and the computers' USB cables unplugged.</text>
+
+  <!-- XIAO -->
+  <rect class="xiao" x="430" y="120" width="240" height="350" rx="14"/>
+  <rect x="512" y="104" width="76" height="26" rx="6" fill="#c9c9c9" stroke="#333"/>
+  <text class="m" x="550" y="121" text-anchor="middle">USB-C</text>
+  <text class="h" x="550" y="490" text-anchor="middle">Seeed XIAO ESP32C3</text>
+  <text class="m" x="550" y="508" text-anchor="middle">top view, USB-C up, components facing you</text>
+  <!-- left edge -->
+  <g class="t">
+    <text x="446" y="165">D0 · GPIO2</text><text x="446" y="210">D1 · GPIO3</text><text x="446" y="255">D2 · GPIO4</text>
+    <text x="446" y="300">D3 · GPIO5</text><text x="446" y="345">D4 · GPIO6</text><text x="446" y="390">D5 · GPIO7</text>
+    <text x="446" y="435">D6 · GPIO21</text>
+  </g>
+  <!-- right edge -->
+  <g class="t" text-anchor="end">
+    <text x="654" y="165">5V</text><text x="654" y="210">GND</text><text x="654" y="255">3V3</text>
+    <text x="654" y="300">GPIO10 · D10</text><text x="654" y="345">GPIO9 · D9</text><text x="654" y="390">GPIO8 · D8</text>
+    <text x="654" y="435">GPIO20 · D7</text>
+  </g>
+
+  <!-- Buttons block (left) -->
+  <rect class="blk" x="40" y="176" width="200" height="190" rx="8"/>
+  <text class="h" x="140" y="150" text-anchor="middle">Front-panel input buttons</text>
+  <text class="m" x="140" y="167" text-anchor="middle">signal leg of each: 3.3 V idle, 0 V pressed</text>
+  <g class="t" text-anchor="end">
+    <text x="222" y="210">button 1</text><text x="222" y="255">button 2</text>
+    <text x="222" y="300">button 3</text><text x="222" y="345">button 4</text>
+  </g>
+
+  <!-- JP1 block (right; drawn bottom-to-top so VBUS is on top) -->
+  <rect class="blk" x="920" y="176" width="190" height="225" rx="8"/>
+  <text class="h" x="1015" y="150" text-anchor="middle">JP1, bottom (USB) board</text>
+  <text class="m" x="1015" y="167" text-anchor="middle">5-pin header; VBUS is the square pad</text>
+  <g class="t">
+    <text x="938" y="205">VBUS (5 V)</text><text x="938" y="250">GND</text><text x="938" y="295">SW</text>
+    <text x="938" y="340">GPIO2</text><text x="938" y="385">GPIO1</text>
+  </g>
+
+  <!-- Serial block (right, lower) -->
+  <rect class="blk" x="920" y="470" width="190" height="190" rx="8"/>
+  <text class="h" x="1015" y="444" text-anchor="middle">Serial header, top board</text>
+  <text class="m" x="1015" y="461" text-anchor="middle">115200 8N1, 3.3 V; TX = debug log</text>
+  <g class="t">
+    <text x="938" y="504">GND (not needed)</text><text x="938" y="549">TX</text>
+    <text x="938" y="594">RX (leave open)</text><text x="938" y="639">3.3V (leave open)</text>
+  </g>
+
+  <!-- Wires: buttons -> D1..D4 -->
+  <path class="w" stroke="#1e90ff" d="M240,205 L430,205"/>
+  <path class="w" stroke="#1a9a5a" d="M240,250 L430,250"/>
+  <path class="w" stroke="#0f8b8d" d="M240,295 L430,295"/>
+  <path class="w" stroke="#db2777" d="M240,340 L430,340"/>
+  <text class="lbl" x="335" y="198" text-anchor="middle" fill="#1e90ff">D1 (open-drain)</text>
+  <text class="lbl" x="335" y="243" text-anchor="middle" fill="#1a9a5a">D2</text>
+  <text class="lbl" x="335" y="288" text-anchor="middle" fill="#0f8b8d">D3</text>
+  <text class="lbl" x="335" y="333" text-anchor="middle" fill="#db2777">D4</text>
+
+  <!-- Wires: JP1 -->
+  <path class="w" stroke="#dc2626" d="M920,200 C800,200 790,160 670,160"/>
+  <path class="w" stroke="#6b6b72" d="M920,245 C800,245 790,205 670,205"/>
+  <path class="w" stroke="#e07b00" d="M920,290 C800,290 790,430 670,430"/>
+  <path class="w" stroke="#9333ea" d="M920,335 C800,335 790,295 670,295"/>
+  <path class="w" stroke="#2563eb" d="M920,380 C860,380 850,560 750,560 L400,560 C360,560 360,385 430,385"/>
+  <text class="lbl" x="908" y="192" text-anchor="end" fill="#dc2626">→ 5V</text>
+  <text class="lbl" x="908" y="237" text-anchor="end" fill="#6b6b72">→ GND</text>
+  <text class="lbl" x="908" y="282" text-anchor="end" fill="#e07b00">→ D7</text>
+  <text class="lbl" x="908" y="327" text-anchor="end" fill="#9333ea">→ D10</text>
+  <text class="lbl" x="908" y="372" text-anchor="end" fill="#2563eb">→ D5</text>
+  <text class="lbl" x="560" y="580" text-anchor="middle" fill="#2563eb">GPIO1 → D5 (runs around the XIAO)</text>
+
+  <!-- Wire: serial TX -> D8 -->
+  <path class="w" stroke="#c99400" d="M920,545 C800,545 790,385 670,385"/>
+  <text class="lbl" x="908" y="537" text-anchor="end" fill="#c99400">→ D8</text>
+
+  <!-- Pins (drawn last, on top of wires) -->
+  <g>
+    <circle class="nc" cx="430" cy="160" r="7"/>
+    <circle class="pin" cx="430" cy="205" r="7"/><circle class="pin" cx="430" cy="250" r="7"/>
+    <circle class="pin" cx="430" cy="295" r="7"/><circle class="pin" cx="430" cy="340" r="7"/>
+    <circle class="pin" cx="430" cy="385" r="7"/><circle class="nc" cx="430" cy="430" r="7"/>
+    <circle class="pin" cx="670" cy="160" r="7"/><circle class="pin" cx="670" cy="205" r="7"/>
+    <circle class="nc" cx="670" cy="250" r="7"/><circle class="pin" cx="670" cy="295" r="7"/>
+    <circle class="nc" cx="670" cy="340" r="7"/><circle class="pin" cx="670" cy="385" r="7"/>
+    <circle class="pin" cx="670" cy="430" r="7"/>
+    <circle class="pin" cx="240" cy="205" r="7"/><circle class="pin" cx="240" cy="250" r="7"/>
+    <circle class="pin" cx="240" cy="295" r="7"/><circle class="pin" cx="240" cy="340" r="7"/>
+    <circle class="pin" cx="920" cy="200" r="7"/><circle class="pin" cx="920" cy="245" r="7"/>
+    <circle class="pin" cx="920" cy="290" r="7"/><circle class="pin" cx="920" cy="335" r="7"/>
+    <circle class="pin" cx="920" cy="380" r="7"/>
+    <circle class="nc" cx="920" cy="500" r="7"/><circle class="pin" cx="920" cy="545" r="7"/>
+    <circle class="nc" cx="920" cy="590" r="7"/><circle class="nc" cx="920" cy="635" r="7"/>
+  </g>
+
+  <!-- Legend and warnings -->
+  <circle class="pin" cx="52" cy="622" r="7"/><text class="t" x="66" y="627">wired</text>
+  <circle class="nc" cx="132" cy="622" r="7"/><text class="t" x="146" y="627">leave unconnected (D0, D6, D9 are boot/ROM-UART pins; 3V3 unused)</text>
+  <text class="t" x="40" y="660" fill="#c0392b" font-weight="700">VBUS → 5V powers the XIAO from the KVM. The XIAO's 5V pin is its USB VBUS with no diode:</text>
+  <text class="t" x="40" y="680" fill="#c0392b" font-weight="700">never plug the XIAO's USB-C into anything while this wire is connected. Update over Wi-Fi (OTA) only.</text>
+  <text class="m" x="40" y="706">JP1's GND is the only ground between the KVM and the XIAO. GPIO1, GPIO2, SW and TX are KVM outputs: inputs on the XIAO, never driven.</text>
+  <text class="m" x="40" y="724">Buttons: the XIAO pin is open-drain and only ever pulls low (150 ms per press). The KVM's front buttons keep working.</text>
+</svg>
